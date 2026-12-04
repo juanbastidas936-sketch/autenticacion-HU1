@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Registrar usuario</title>
+    <style>
+        :root { font-family: Arial, sans-serif; color: #202124; background: #f4f6f8; }
+        body { margin: 0; padding: 32px 16px; }
+        main { max-width: 900px; margin: 0 auto; padding: 28px; background: white; border-radius: 12px; box-shadow: 0 4px 18px #00000012; }
+        h1 { margin: 0 0 8px; font-size: 1.7rem; }
+        p { color: #5f6368; line-height: 1.5; }
+        form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
+        label { display: grid; gap: 6px; font-size: .95rem; }
+        input { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid #c5c9ce; border-radius: 6px; font: inherit; }
+        .wide { grid-column: 1 / -1; }
+        button { padding: 12px 16px; border: 0; border-radius: 6px; background: #1769aa; color: white; font: inherit; cursor: pointer; }
+        button:disabled { opacity: .6; cursor: wait; }
+        button.secondary { background: #5f6368; }
+        button.danger { background: #b3261e; }
+        .acciones { display: flex; gap: 8px; }
+        .acciones button { padding: 8px 10px; }
+        dialog { width: min(420px, calc(100% - 40px)); padding: 0; border: 0; border-radius: 14px; color: #202124; box-shadow: 0 14px 44px #00000040; }
+        dialog::backdrop { background: #00000070; backdrop-filter: blur(2px); }
+        .aviso { display: flex; gap: 16px; padding: 24px; }
+        .aviso-icono { flex: 0 0 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: #fff3cd; color: #9a6700; font-size: 1.5rem; font-weight: bold; }
+        .aviso-contenido h2 { margin: 2px 0 8px; font-size: 1.2rem; }
+        .aviso-contenido p { margin: 0; }
+        .aviso-acciones { display: flex; justify-content: flex-end; gap: 10px; padding: 0 24px 20px; }
+        .aviso-acciones button { min-width: 100px; }
+        .tabla-contenedor { overflow-x: auto; margin-top: 24px; }
+        table { width: 100%; border-collapse: collapse; text-align: left; }
+        th, td { padding: 10px; border-bottom: 1px solid #e0e3e7; }
+        th { color: #5f6368; }
+        #resultado { min-height: 24px; margin-top: 18px; }
+        #resultado.error { color: #b3261e; }
+        #resultado.ok { color: #137333; }
+        @media (max-width: 560px) { form { grid-template-columns: 1fr; } .wide { grid-column: auto; } }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Registrar usuario</h1>
+    <p>Completa los datos del solicitante. Los campos marcados con * son obligatorios.</p>
+
+    <form id="registro">
+        <label>Nombres *
+            <input name="nombres" required autocomplete="given-name">
+        </label>
+        <label>Apellidos *
+            <input name="apellidos" required autocomplete="family-name">
+        </label>
+        <label>Fecha de nacimiento
+            <input name="fecha_nacimiento" type="date">
+        </label>
+        <label>Teléfono
+            <input name="telefono" type="tel" autocomplete="tel">
+        </label>
+        <label class="wide">Dirección
+            <input name="direccion" autocomplete="street-address">
+        </label>
+        <label class="wide">Correo electrónico *
+            <input name="correo_electronico" type="email" required autocomplete="email">
+        </label>
+        <label class="wide">Salario base *
+            <input name="salario_base" type="number" min="0" max="15000000" step="0.01" required>
+        </label>
+        <div class="wide acciones">
+            <button type="submit">Registrar</button>
+            <button id="cancelar-edicion" class="secondary" type="button" hidden>Cancelar edición</button>
+        </div>
+    </form>
+
+    <div id="resultado" role="status" aria-live="polite"></div>
+
+    <dialog id="confirmar-eliminacion" aria-labelledby="aviso-titulo" aria-describedby="aviso-mensaje">
+        <div class="aviso">
+            <div class="aviso-icono" aria-hidden="true">!</div>
+            <div class="aviso-contenido">
+                <h2 id="aviso-titulo">Confirmar eliminación</h2>
+                <p id="aviso-mensaje">Esta acción no se puede deshacer.</p>
+            </div>
+        </div>
+        <div class="aviso-acciones">
+            <button id="cancelar-eliminacion" class="secondary" type="button">Cancelar</button>
+            <button id="aceptar-eliminacion" class="danger" type="button">Eliminar</button>
+        </div>
+    </dialog>
+
+    <section aria-labelledby="usuarios-titulo">
+        <h2 id="usuarios-titulo">Usuarios registrados</h2>
+        <p>Desde aquí puedes consultar, editar o eliminar los registros.</p>
+        <div id="estado-lista" role="status" aria-live="polite"></div>
+        <div class="tabla-contenedor">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Número</th>
+                        <th>Nombre</th>
+                        <th>Correo</th>
+                        <th>Salario base</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody id="usuarios"></tbody>
+            </table>
+        </div>
+    </section>
+</main>
+
+<script>
+    const form = document.querySelector('#registro');
+    const result = document.querySelector('#resultado');
+    const button = form.querySelector('button');
+    const cancelButton = document.querySelector('#cancelar-edicion');
+    const usersBody = document.querySelector('#usuarios');
+    const listStatus = document.querySelector('#estado-lista');
+    const deleteDialog = document.querySelector('#confirmar-eliminacion');
+    const deleteMessage = document.querySelector('#aviso-mensaje');
+
+    let resolverConfirmacion = null;
+    let editingId = null;
+
+    function confirmarEliminacion(id) {
+        deleteMessage.textContent =
+            `¿Seguro que quieres eliminar al usuario número ${id}? Esta acción no se puede deshacer.`;
+
+        deleteDialog.showModal();
+
+        return new Promise((resolve) => {
+            resolverConfirmacion = resolve;
+        });
+    }
+
+    function cerrarAviso(confirmado) {
+        deleteDialog.close();
+
+        if (resolverConfirmacion) {
+            resolverConfirmacion(confirmado);
+            resolverConfirmacion = null;
+        }
+    }
+
+    document.querySelector('#aceptar-eliminacion')
+        .addEventListener('click', () => cerrarAviso(true));
+
+    document.querySelector('#cancelar-eliminacion')
+        .addEventListener('click', () => cerrarAviso(false));
+
+    deleteDialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        cerrarAviso(false);
+    });
+
+    function limpiarEdicion() {
+        editingId = null;
+        form.reset();
+        button.textContent = 'Registrar';
+        cancelButton.hidden = true;
+    }
+
+    async function cargarUsuarios() {
+        listStatus.textContent = 'Cargando usuarios…';
+
+        try {
+            const response = await fetch('/api/v1/usuarios');
+
+            if (!response.ok) {
+                throw new Error('No se pudieron cargar los usuarios.');
+            }
+
+            const users = await response.json();
+            usersBody.replaceChildren();
+
+            users.forEach((user) => {
+                const row = document.createElement('tr');
+
+                [
+                    user.id,
+                    `${user.nombres} ${user.apellidos}`,
+                    user.correo_electronico,
+                    Number(user.salario_base).toLocaleString('es-CO')
+                ].forEach((value) => {
+                    const cell = document.createElement('td');
+                    cell.textContent = value ?? '';
+                    row.append(cell);
+                });
+
+                const actions = document.createElement('td');
+                const actionGroup = document.createElement('div');
+                actionGroup.className = 'acciones';
+
+                const editButton = document.createElement('button');
+                editButton.type = 'button';
+                editButton.textContent = 'Editar';
+                editButton.addEventListener('click', () => editarUsuario(user));
+
+                const deleteButton = document.createElement('button');
+                deleteButton.type = 'button';
+                deleteButton.className = 'danger';
+                deleteButton.textContent = 'Eliminar';
+                deleteButton.addEventListener('click', () => eliminarUsuario(user.id));
+
+                actionGroup.append(editButton, deleteButton);
+                actions.append(actionGroup);
+                row.append(actions);
+                usersBody.append(row);
+            });
+
+            listStatus.textContent = users.length
+                ? `${users.length} usuario(s) registrado(s).`
+                : 'Todavía no hay usuarios registrados.';
+        } catch (error) {
+            listStatus.textContent = error.message;
+        }
+    }
+
+    function editarUsuario(user) {
+        editingId = user.id;
+
+        for (const name of [
+            'nombres',
+            'apellidos',
+            'fecha_nacimiento',
+            'direccion',
+            'telefono',
+            'correo_electronico',
+            'salario_base'
+        ]) {
+            form.elements[name].value = user[name] ?? '';
+        }
+
+        button.textContent = 'Guardar cambios';
+        cancelButton.hidden = false;
+        result.textContent = `Editando usuario número ${user.id}.`;
+        form.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    async function eliminarUsuario(id) {
+        if (!await confirmarEliminacion(id)) {
+            return;
+        }
+
+        try {
+            const response = await fetch(`/api/v1/usuarios/${id}`, {
+                method: 'DELETE'
+            });
+
+            if (!response.ok) {
+                const body = await response.json();
+                throw new Error(body.mensaje || 'No se pudo eliminar el usuario.');
+            }
+
+            if (editingId === id) {
+                limpiarEdicion();
+            }
+
+            result.className = 'ok';
+            result.textContent = `Se eliminó el usuario número ${id}.`;
+            await cargarUsuarios();
+        } catch (error) {
+            result.className = 'error';
+            result.textContent = error.message;
+        }
+    }
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+
+        const data = Object.fromEntries(new FormData(form).entries());
+        data.nombres = data.nombres.trim();
+        data.apellidos = data.apellidos.trim();
+        data.correo_electronico = data.correo_electronico.trim();
+        data.salario_base = Number(data.salario_base);
+
+        if (!data.fecha_nacimiento) {
+            delete data.fecha_nacimiento;
+        }
+
+        button.disabled = true;
+        result.className = '';
+        result.textContent = 'Guardando…';
+
+        try {
+            const response = await fetch(
+                editingId
+                    ? `/api/v1/usuarios/${editingId}`
+                    : '/api/v1/usuarios',
+                {
+                    method: editingId ? 'PUT' : 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                }
+            );
+
+            const body = await response.json();
+
+            if (!response.ok) {
+                const details = body.detalles?.join(' ')
+                    || body.mensaje
+                    || 'No se pudo registrar.';
+                throw new Error(details);
+            }
+
+            result.className = 'ok';
+            result.textContent = editingId
+                ? `Usuario número ${editingId} actualizado correctamente.`
+                : `Usuario registrado correctamente. Número: ${body.id}.`;
+
+            limpiarEdicion();
+            await cargarUsuarios();
+        } catch (error) {
+            result.className = 'error';
+            result.textContent = error.message || 'No se pudo conectar con el servicio.';
+        } finally {
+            button.disabled = false;
+            button.textContent = editingId ? 'Guardar cambios' : 'Registrar';
+        }
+    });
+
+    cancelButton.addEventListener('click', limpiarEdicion);
+    cargarUsuarios();
+</script>
+</body>
+</html>
